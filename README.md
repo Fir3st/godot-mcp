@@ -1,97 +1,115 @@
 # Godot MCP
 
-Lokální server pro Godot 4.8 a GDScript. Agenti přes MCP stdio upravují projekt, ovládají otevřený editor a testují běžící hru. Server má 40 nástrojů, tři čitelné zdroje a tři pracovní prompty. Vystačí s Pythonem 3.10+ ze standardní instalace a editorem Godotu. Ověřená platforma je macOS na Apple Silicon. Pro koordinaci procesů používá POSIX `flock`.
+Godot MCP is a local server for Godot 4.8 and GDScript. AI agents use MCP over stdio to edit project files, control the open editor, and test a running game. The server provides 40 tools, three readable resources, and three prompts.
 
-**[Příručka pro agenty](GUIDE.md)** obsahuje argumenty nástrojů, příklady tvorby postavy a animační stopy, ovládání debuggeru a práci s logy. Klient ji může číst přímo přes `godot://guide`.
+You need Python 3.10 or later with its standard library and the Godot editor. The server uses POSIX `flock` to coordinate processes. It has been tested on macOS with Apple Silicon.
 
-## Připojení
+The **[agent guide](GUIDE.md)** covers tool arguments, creating a character and an animation track, using the debugger, and reading logs. MCP clients can also read it at `godot://guide`.
 
-V [clients](clients) jsou připravené záznamy pro tento počítač a přiložený [testovací projekt](demo/project.godot). Vlož do nastavení klienta pouze příslušnou položku serveru `godot`. Zachovej ostatní servery.
+## Connect a client
 
-| Klient | Připravený záznam | Vlastní projekt |
+The [client configurations](clients) use absolute paths for the original development machine and the included [demo project](demo/project.godot). To generate an entry for your machine, run the command for your client from the repository root. Add only the `godot` server entry to your client settings and keep your other servers intact.
+
+| Client | Example configuration | Generate an entry for your project |
 |---|---|---|
-| Codex | [TOML](clients/codex.toml) | `python3 client_config.py codex "/cesta/ke/hre"` |
-| Claude Code | [JSON](clients/claude.json) | `python3 client_config.py claude "/cesta/ke/hre"` |
-| Cursor | [JSON](clients/cursor.json) | `python3 client_config.py cursor "/cesta/ke/hre"` |
+| Codex | [TOML](clients/codex.toml) | `python3 client_config.py codex "/path/to/game"` |
+| Claude Code | [JSON](clients/claude.json) | `python3 client_config.py claude "/path/to/game"` |
+| Cursor | [JSON](clients/cursor.json) | `python3 client_config.py cursor "/path/to/game"` |
 
-Generátor jen vypíše záznam. Nic neinstaluje ani nemění v klientovi. Zadej existující adresář s `project.godot`, případně prázdnou složku pro `project_init`. Pro více agentů nad jednou hrou používej stejný kořen projektu a odlišné `--agent`. Každé spojení navíc získá vlastní ID relace.
+The generator prints the entry without installing anything or changing client settings. Specify an existing directory containing `project.godot` or an empty directory for `project_init`. When several agents work on one game, use the same project root and a different `--agent` name for each agent. Each connection also gets its own session ID.
 
-Ruční spuštění serveru pro klienta používajícího stdio
+To start the server manually for a stdio client, run the following command.
 
 ```sh
-python3 src/server.py --project "/cesta/ke/hre" --agent level-designer
+python3 src/server.py --project "/path/to/game" --agent level-designer
 ```
 
-Server hledá `godot4`, `godot` a aplikaci v `/Applications/Godot.app`. Přepínačem `--godot` lze zadat absolutní cestu ke konkrétnímu spustitelnému souboru. Všechny cesty v připravených záznamech jsou absolutní. Po přestěhování projektu nebo změně Pythonu vygeneruj odpovídající záznam znovu.
+The server looks for `godot4`, `godot`, and the app at `/Applications/Godot.app`. Use `--godot` to specify the absolute path to a particular executable. Regenerate the client entry if you move the project or switch Python installations.
 
-## První ověření agenta
+## Test the connection
 
-V klientovi připojeném k ukázkovému projektu můžeš použít tento pokyn.
+Try this prompt in a client connected to the demo project.
 
-> Zkontroluj project_info. Spusť game_start s headless=false, přečti live_tree a pořiď capture. Přes game_input stiskni a uvolni ui_accept. Přečti vlastnost text uzlu Title a znovu pořiď snímek. Ověř Count 1, načti game_profile a dohledání vstupu v logs podle trace. Pak hru zastav. Použij nativní nástroje.
+> Use the native tools. Check `project_info`, run `game_start` with `headless=false`, inspect `live_tree`, and take a screenshot with `capture`. Use `game_input` to press and release `ui_accept`. Read the `text` property of the `Title` node and take another screenshot. Verify that the label reads `Count 1`. Run `game_profile` and use the input request’s `trace` to find it in `logs`. Then stop the game.
 
-Práce se soubory, scénami na disku, importem a samostatnou hrou funguje bez editorového pluginu. Pro živý editor použij při zavřeném editoru `editor_install` s revizí z `project_info`. Vytvoří spravovaný adresář `addons/godot_mcp` a aktivuje ho přes ProjectSettings. Respektuje ostatní pluginy. Aktualizaci odmítne při místně upravených souborech pluginu. Godot při uložení nastavení může přeuspořádat soubor a odstranit komentáře. Stejná operace s `enabled=false` plugin vypne a ponechá soubory. Před instalací je vhodné mít projekt pod správou verzí.
+## Connect the editor
 
-**Aktualizace z verze 1** vyžaduje znovu spustit MCP a ukončit starou hru. Pro projekt s nainstalovaným pluginem zavři editor, zavolej `editor_install` s aktuálním `expected` a znovu spusť editor. Verze 2 používá protokol 2. Cestu k serveru v klientovi můžeš ponechat.
+You can work with files, edit scenes on disk, import assets, and run a standalone game without the editor plugin. To control the live editor, close it and call `editor_install` with the revision from `project_info`. This creates the managed directory `addons/godot_mcp` and enables the plugin through `ProjectSettings`. Other plugins stay in place.
 
-`editor_start` otevře editor nebo jej spustí v režimu headless. Pro ladění a jazykové služby nastav dvě různá čísla volných lokálních portů, například `lsp_port=6205` a `dap_port=6206`. Klienti LSP a DAP se připojují jen na loopback k portům konkrétní relace spuštěné přes MCP. Pro práci s již otevřeným editorem musí být most nainstalovaný a aktivní.
+The installer refuses to overwrite locally modified plugin files. Godot may reorder settings and remove comments when saving the project file. Put the project under version control before installation if possible. To disable the plugin and keep its files, call `editor_install` with `enabled=false`.
 
-## Rozdělení práce
+**Upgrading from version 1.** Stop the old game and restart the MCP server. If the project already has the plugin, close the editor, call `editor_install` with the current revision as `expected`, and reopen the editor. Version 2 uses bridge protocol 2. You can keep the existing server path in your client.
 
-| Oblast | Nástroje |
+Use `editor_start` to launch the editor with a window or in headless mode. For language services and debugging, choose two distinct, available local ports, such as `lsp_port=6205` and `dap_port=6206`. The LSP and DAP clients connect only over loopback to the ports of the editor session that MCP launched. To use an editor that is already open, make sure the bridge is installed and active.
+
+## Tools
+
+| Area | Tools |
 |---|---|
-| Projekt a koordinace | `project_info`, `project_init`, `project_lease`, `project_settings`, `project_import`, `project_export` |
-| Soubory a skripty | `files`, `file_read`, `file_write`, `file_patch`, `file_move`, `file_delete`, `script_check`, `test_run` |
-| Nativní objekty a zdroje | `api`, `api_audit`, `native_handles`, `asset_info`, `scene_tree`, `scene_edit`, `resource`, `native_batch` |
-| Editor a ladění | `editor_install`, `editor_start`, `editor`, `language`, `debug` |
-| Sdílený živý stav | `live_status`, `live_tree`, `live_edit`, `live_set`, `live_stop`, `capture` |
-| Běžící hra | `game_start`, `game_control`, `game_input`, `game_call`, `game_profile` |
-| Pozorování a výjimky | `logs`, `script_task` |
+| Project management and coordination | `project_info`, `project_init`, `project_lease`, `project_settings`, `project_import`, `project_export` |
+| Files and scripts | `files`, `file_read`, `file_write`, `file_patch`, `file_move`, `file_delete`, `script_check`, `test_run` |
+| Native objects and resources | `api`, `api_audit`, `native_handles`, `asset_info`, `scene_tree`, `scene_edit`, `resource`, `native_batch` |
+| Editor and debugging | `editor_install`, `editor_start`, `editor`, `language`, `debug` |
+| Shared live state | `live_status`, `live_tree`, `live_edit`, `live_set`, `live_stop`, `capture` |
+| Running game | `game_start`, `game_control`, `game_input`, `game_call`, `game_profile` |
+| Diagnostics and script fallback | `logs`, `script_task` |
 
-Směrování operací a kontrolu vstupů zajišťuje [server](src/server.py) podle [katalogu](src/catalog.py). [Spouštění Godotu](src/engine.py) používá přímo binárku bez shellu. [Offline vrstva](bridge/offline.gd) načítá a ukládá přes ResourceLoader, PackedScene, ResourceSaver a ProjectSettings. [Operace se stromem](bridge/graph.gd) používají tytéž funkce v různých režimech. [Živý most](bridge/live.gd) pracuje na hlavním vlákně Godotu. Pro předávání lokálních požadavků slouží atomická výměna souborů v `.godot/gdmcp`, kontrolovaná nejvýše jednou za 25 ms a nejvýše jednou za snímek. MCP neotevírá veřejný síťový server.
+The [server](src/server.py) uses the [tool catalog](src/catalog.py) to validate inputs and route requests. The [process manager](src/engine.py) launches the Godot executable directly without a shell. The [offline bridge](bridge/offline.gd) loads and saves data through `ResourceLoader`, `PackedScene`, `ResourceSaver`, and `ProjectSettings`. [Scene tree operations](bridge/graph.gd) share the same implementation across modes.
 
-## Rozsah nativního API
+The [live bridge](bridge/live.gd) runs on Godot’s main thread. The server and bridge exchange local requests by atomically replacing files in `.godot/gdmcp`. The bridge checks for requests at most once every 25 ms and at most once per frame. The MCP server opens no public network listener.
 
-**Přednost má nativní API.** Pro běžnou práci použij specializovaný nástroj. Další veřejné operace zpřístupňuje `native_batch`. [Most](bridge/native.gd) používá ClassDB, singletony běžícího procesu, statické metody, hodnoty Variant, signály a odkazy na skutečné objekty. [Reference](bridge/handles.gd) lze v editoru a ve hře podržet přes několik požadavků stejného klienta.
+## Native API coverage
 
-[Inventář](src/api.py) čte export `--dump-extension-api` přímo ze zvolené binárky. [Reflexe](bridge/reflection.gd) zjišťuje skutečné rozhraní v jednotlivých procesech. `api` vrací signatury, konstanty a typy. `api_audit` porovnává dvojice třída a metoda bez započítání zděděných kopií. Agent může zjistit, co je dostupné v konkrétním projektu, včetně tříd přidaných za běhu.
+**Use native APIs first.** Prefer a dedicated tool for common tasks. Use `native_batch` for other public operations. The [native bridge](bridge/native.gd) works with `ClassDB`, runtime singletons, static methods, Variant values, signals, and references to live objects. A client can retain [handles](bridge/handles.gd) across requests in the editor or game.
 
-Výsledky z přiloženého projektu v Godotu 4.8 stable na macOS
+The [API inventory](src/api.py) reads the output of `--dump-extension-api` from the selected Godot executable. [Runtime reflection](bridge/reflection.gd) discovers the interface available in each process. Use `api` to look up signatures, constants, and types. Use `api_audit` to compare class and method pairs without counting inherited copies. This lets agents discover what a particular project exposes, including classes added at runtime.
 
-| Měřená položka | Editor | Hra | Offline |
+The following results come from the demo project running on Godot 4.8 stable on macOS.
+
+| Metric | Editor | Game | Offline |
 |---|---:|---:|---:|
-| Třídy v ClassDB | 1 540 | 1 086 | 1 086 |
-| Registrované služby | 42 | 40 | 40 |
-| Deklarace z exportu nalezené v ClassDB | 17 205 / 17 205 | 17 205 / 17 205 | 17 205 / 17 205 |
-| Další deklarace v tomto procesu | 397 | 192 | 192 |
-| Metody instancí / statické metody | 15 997 / 117 | 15 265 / 110 | 15 265 / 110 |
-| Virtuální metody volané enginem | 1 461 | 1 461 | 1 461 |
-| Vyžadují přechod do editoru | 0 | 535 | 535 |
-| Spravovaný životní cyklus | 2 | 1 | 1 |
-| Omezené metody | 25 | 25 | 25 |
+| Classes in ClassDB | 1,540 | 1,086 | 1,086 |
+| Registered services | 42 | 40 | 40 |
+| Exported declarations found in ClassDB | 17,205 / 17,205 | 17,205 / 17,205 | 17,205 / 17,205 |
+| Additional declarations in this process | 397 | 192 | 192 |
+| Instance methods / static methods | 15,997 / 117 | 15,265 / 110 | 15,265 / 110 |
+| Virtual methods called by the engine | 1,461 | 1,461 | 1,461 |
+| Methods requiring a switch to the editor | 0 | 535 | 535 |
+| Methods with managed lifecycles | 2 | 1 | 1 |
+| Restricted methods | 25 | 25 | 25 |
 
-Přítomnost deklarace neprokazuje úspěch každého volání. Záleží na platné instanci, argumentech, platformě, ovladači, aktuálním vlákně a stavu enginu. Některé služby jsou na dané platformě jen registrované. Audit ověřil také dostupnost všech 1 000 vazeb metod vestavěných typů přes Callable a syntaxi volání 112 globálních funkcí. Dvě další globální funkce pro binární serializaci a deserializaci s vloženými objekty jsou omezené. Mezi omezenými metodami jsou například přístup k prostředí, spouštění procesů a přímé dosazení zdrojového kódu.
+The audit checks which declarations exist. Whether a call succeeds depends on the receiver, arguments, platform, driver, current thread, and engine state. A service can be registered on a platform that lacks its implementation.
 
-**GDScript pro chybějící funkce** spouští `script_task` nad existujícím souborem s kontrolou otisku a povinným odůvodněním. U projektových metod mimo ClassDB vyžaduje odůvodnění také `game_call`. Oprávněnost výjimky posuzuje agent, důvod je v žurnálu. Nikdy tak neobcházej bezpečnostní omezení. Herní skripty, signály, virtuální metody a testy se spouštějí v obvyklém životním cyklu Godotu. Most nepřijímá úryvky GDScriptu k dynamické kompilaci.
+The audit also verified all 1,000 built-in method bindings through `Callable` and checked the call syntax of 112 global functions. Two other global functions that serialize and deserialize binary data with embedded objects are restricted. Examples of restricted methods include accessing environment variables, launching processes, and setting script source code directly.
 
-## Provoz a hranice
+**Use GDScript only when the native API cannot perform the task.** The `script_task` tool runs an existing file after checking its hash and requires a reason. The `game_call` tool also requires a reason for project methods outside `ClassDB`. The agent must determine whether the exception is justified. The server records the reason in the journal. Never use a script to bypass security restrictions.
 
-- Používej důvěryhodné lokální projekty bez přístupových údajů. Server ani Godot neposkytují izolaci nedůvěryhodného kódu. Filtr cest omezuje souborové nástroje na projekt, odmítá skryté a citlivě pojmenované soubory, symbolické odkazy a vícenásobně odkazované soubory. Nativní metody, importéry a kód projektu mají oprávnění procesu Godotu.
-- Jeden projekt sdílí jeden aktivní editor a jednu samostatnou hru. Editorové Play s debuggerem je oddělené od hry spuštěné přes `game_start`. Při ukončení klienta se server pokusí zastavit procesy, které spustil. Editor s neuloženými scénami automaticky nezavře. Před ukončením koordinuj sdílenou relaci s ostatními agenty.
-- Úpravy souborů a uložených scén používají revize a atomickou výměnu cílového souboru. Operace nad více soubory, libovolné nativní metody a živé dávky obecnou transakci nemají. Editorové `live_edit` a `live_set` používají UndoRedo. Při externích úpravách počítej s obnovou otevřené scény. Změny v projektových skriptech uložených jen v paměti editoru server nevidí.
-- Limit požadavku je 8 MiB, editovatelného textového souboru 4 MiB, čteného úseku 1 MiB a textového výsledku 2 MiB. Obrázky se vracejí zvlášť. Používej stránkování a vybírej pouze potřebné vlastnosti. Dávka scény přijímá nejvýše 1 000 operací a nativní dávka 512. `scene_edit` pracuje s `.tscn`, `resource` s `.tres`. Velké binární podklady zpracovává import Godotu.
-- [Žurnál](src/journal.py) používá čtyři rotující soubory JSONL po 4 MiB. Záznam obsahuje čas UTC, pořadí, agenta, relaci, trace, zdroj, závažnost a u volání dobu běhu. Pro `native_batch` vyhledej `source=native` a `trace`. Uvidíš pořadí a čas každé provedené operace v mikrosekundách bez hodnot argumentů. Server neukládá celé vstupní dokumenty. Zprávy filtruje na běžné citlivé vzory, úplné odstranění citlivých údajů z výpisů hry nelze garantovat. Běžné systémové logy Godotu mají samostatný životní cyklus.
-- Nativní logger zachycuje umístění chyb a dostupné snímky zásobníku. Drží nejvýše 256 událostí mezi požadavky a hlásí počet zahozených. Procesy řízené MCP navíc průběžně posílají konzolový výstup. Zdroje MCP zahrnují `godot://project`, `godot://issues` a `godot://guide`. Prompty `diagnose`, `playtest` a `edit_scene` přijímají zadání v argumentu `goal`.
+Game scripts, signals, virtual methods, and tests run as part of Godot’s normal lifecycle. The bridge does not accept GDScript snippets for dynamic compilation.
 
-## Ověření
+## Operating limits
 
-Testy vytvářejí krátkodobé projekty a používají nezávislého klienta stdio. První příkaz ověřuje mimo jiné dva souběžné klienty, nativní dávky, zachování UID, obnovu scény po Undo, LSP, breakpoint, zásobník, proměnné, export PCK a rotaci žurnálu. [Testy nativního rozhraní](tests/test_native.py) porovnávají samostatný export enginu s inventářem, získávají všech 42 služeb editoru a spouštějí všech 156 konstruktorů, 751 přetížení operátorů a 210 konstant vestavěných typů. Kontrolují i oddělení klientů, zánik referencí, události a skutečné volání projektového callbacku. Druhý příkaz vyžaduje grafickou relaci a krátce otevře editor a testovací hru.
+- **Trust.** Use trusted local projects without credentials. Neither the server nor Godot isolates untrusted code. File tools stay within the project and reject hidden files, sensitive filenames, symbolic links, and files with multiple hard links. Native methods, importers, and project code run with the permissions of the Godot process.
+- **Shared sessions.** Each project shares one active editor and one standalone game. The editor’s Play session with the debugger runs separately from the game started by `game_start`. When a client exits, its server tries to stop the processes it started. It leaves the editor open if it has unsaved scenes. Coordinate with other agents before ending a shared session.
+- **Writes and undo.** File edits and saved scene changes use revision checks and atomic replacement of the target file. Operations spanning multiple files, arbitrary native calls, and live batches have no general rollback mechanism. In the editor, `live_edit` and `live_set` use `UndoRedo`. You may need to reload an open scene after external edits. The server cannot see script edits held only in editor memory.
+- **Size limits.** Requests can be up to 8 MiB, editable text files 4 MiB, individual reads 1 MiB, and text results 2 MiB. Images are returned separately. Use pagination and request only the properties you need. A scene batch accepts up to 1,000 operations and a native batch up to 512. Use `scene_edit` for `.tscn` files and `resource` for `.tres` files. Godot’s importer handles large binary assets.
+- **Journal.** The [journal](src/journal.py) rotates four 4 MiB JSONL files. Entries include a UTC timestamp, sequence number, agent, session, trace ID, source, severity, and call duration where applicable. Filter by `source=native` and the `trace` of a `native_batch` request to see the order and duration of each executed operation in microseconds. These records omit argument values. The server does not store full input documents. It filters messages for common sensitive patterns, but sensitive data may still appear in game output. Godot manages its own system logs separately.
+- **Diagnostics.** The native logger captures error locations and available stack frames. It holds up to 256 events between requests and reports how many it dropped. Processes managed by MCP also stream console output. MCP resources include `godot://project`, `godot://issues`, and `godot://guide`. The `diagnose`, `playtest`, and `edit_scene` prompts take a `goal` argument.
+
+## Verification
+
+The tests create temporary projects and use an independent stdio client. Run them from the repository root.
 
 ```sh
 python3 -m unittest discover -s tests -v
 python3 tests/window_test.py
 ```
 
-Ověření proběhlo s Godotem 4.8 a Pythonem 3.10 na macOS. Ověřený export je datový balíček PCK. Samostatné spustitelné buildy debug a release, jiné platformy, všechny kombinace nativních metod a načtení do skutečných uživatelských profilů jednotlivých klientů nebyly součástí tohoto ověření.
+The first command covers two concurrent clients, native batches, UID preservation, scene restoration after Undo, LSP, breakpoints, the call stack, variables, PCK export, and journal rotation. The [native API tests](tests/test_native.py) compare an independent engine dump with the inventory, retrieve all 42 editor services, invoke all 156 constructors and 751 operator overloads, and read 210 built-in constants. They also check client isolation, handle invalidation, events, and execution of a project callback.
 
-Technické podklady jsou [MCP lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle), [MCP tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools), [ClassDB](https://docs.godotengine.org/en/stable/classes/class_classdb.html), [Engine](https://docs.godotengine.org/en/stable/classes/class_engine.html), [@GlobalScope](https://docs.godotengine.org/en/stable/classes/class_%40globalscope.html), [Callable](https://docs.godotengine.org/en/stable/classes/class_callable.html), [Expression](https://docs.godotengine.org/en/stable/classes/class_expression.html), [EditorInterface](https://docs.godotengine.org/en/stable/classes/class_editorinterface.html), [Godot Logger](https://docs.godotengine.org/en/stable/classes/class_logger.html), [nativní JSON](https://docs.godotengine.org/en/stable/classes/class_json.html) a [LSP a DAP v Godotu](https://docs.godotengine.org/en/stable/tutorials/editor/external_editor.html#lsp-dap-support).
+The second command requires a graphical session. It briefly opens the editor and the demo game.
+
+Verification used Godot 4.8 and Python 3.10 on macOS. Export testing covered a PCK data package. It did not cover standalone debug or release builds, other platforms, every combination of native methods, or installation in actual user profiles for each client.
+
+## Technical references
+
+[MCP lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle), [MCP tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools), [ClassDB](https://docs.godotengine.org/en/stable/classes/class_classdb.html), [Engine](https://docs.godotengine.org/en/stable/classes/class_engine.html), [@GlobalScope](https://docs.godotengine.org/en/stable/classes/class_%40globalscope.html), [Callable](https://docs.godotengine.org/en/stable/classes/class_callable.html), [Expression](https://docs.godotengine.org/en/stable/classes/class_expression.html), [EditorInterface](https://docs.godotengine.org/en/stable/classes/class_editorinterface.html), [Godot Logger](https://docs.godotengine.org/en/stable/classes/class_logger.html), [Godot JSON](https://docs.godotengine.org/en/stable/classes/class_json.html), and [LSP and DAP in Godot](https://docs.godotengine.org/en/stable/tutorials/editor/external_editor.html#lsp-dap-support).
