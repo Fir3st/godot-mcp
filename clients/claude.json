@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "godot": {
+      "command": "/Users/vladimirfojtik/.pyenv/versions/3.10.14/bin/python3",
+      "args": [
+        "/Users/vladimirfojtik/Work/AI/godot-mcp/src/server.py",
+        "--project",
+        "/Users/vladimirfojtik/Work/AI/godot-mcp/demo",
+        "--agent",
+        "claude"
+      ],
+      "type": "stdio"
+    }
+  }
+}
