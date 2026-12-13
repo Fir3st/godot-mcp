@@ -8,15 +8,38 @@ The **[agent guide](GUIDE.md)** covers tool arguments, creating a character and 
 
 ## Connect a client
 
-The [client configurations](clients) use absolute paths for the original development machine and the included [demo project](demo/project.godot). To generate an entry for your machine, run the command for your client from the repository root. Add only the `godot` server entry to your client settings and keep your other servers intact.
+Choose your client below. Replace `/path/to/game` with the absolute path to the directory containing `project.godot`, the included [demo project](demo/project.godot) directory, or an empty directory for `project_init`. When several agents work on one game, use the same project root and a different `--agent` name for each agent. Each connection also gets its own session ID.
+
+### Codex and Claude Code
+
+Run the generator from the Godot MCP repository root. It prints a configuration entry without changing your client settings. Copy only the `godot` entry into your settings and keep your other servers intact. The linked examples use absolute paths from the original development machine.
 
 | Client | Example configuration | Generate an entry for your project |
 |---|---|---|
 | Codex | [TOML](clients/codex.toml) | `python3 client_config.py codex "/path/to/game"` |
 | Claude Code | [JSON](clients/claude.json) | `python3 client_config.py claude "/path/to/game"` |
-| Cursor | [JSON](clients/cursor.json) | `python3 client_config.py cursor "/path/to/game"` |
 
-The generator prints the entry without installing anything or changing client settings. Specify an existing directory containing `project.godot` or an empty directory for `project_init`. When several agents work on one game, use the same project root and a different `--agent` name for each agent. Each connection also gets its own session ID.
+### OpenCode
+
+From your Godot project root, use [OpenCode’s MCP CLI](https://opencode.ai/docs/mcp-servers/) to register the local server for this project and check the connection. Replace `/path/to/godot-mcp` with the absolute path to this repository.
+
+```sh
+opencode mcp add godot -- python3 "/path/to/godot-mcp/src/server.py" --project "/path/to/game" --agent opencode
+opencode mcp list
+```
+
+### Pi
+
+From your Godot project root, use [Pi’s MCP CLI](https://docs.pi.dev/latest/mcp) with `--local` to register the server in `.pi/mcp.json`. Replace `/path/to/godot-mcp` with the absolute path to this repository. Pi loads project settings once you trust the project.
+
+```sh
+pi mcp add --local godot -- python3 "/path/to/godot-mcp/src/server.py" --project "/path/to/game" --agent pi
+pi mcp list
+```
+
+If Pi is already running, use `/reload` to pick up the new server.
+
+### Manual startup
 
 To start the server manually for a stdio client, run the following command.
 
@@ -24,7 +47,7 @@ To start the server manually for a stdio client, run the following command.
 python3 src/server.py --project "/path/to/game" --agent level-designer
 ```
 
-The server looks for `godot4`, `godot`, and the app at `/Applications/Godot.app`. Use `--godot` to specify the absolute path to a particular executable. Regenerate the client entry if you move the project or switch Python installations.
+The server looks for `godot4`, `godot`, and the app at `/Applications/Godot.app`. Use `--godot` to specify the absolute path to a particular executable. Update the client entry if you move the project or switch Python installations.
 
 ## Test the connection
 
