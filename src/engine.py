@@ -1,11 +1,14 @@
 """Godot subprocess supervision, staged saves and local live transport."""
 
 from collections import deque
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
+import sys
 import threading
 import time
 from uuid import uuid4
@@ -39,13 +42,53 @@ def check_cancel(cancel):
         raise Failure("CANCELLED", "Request was cancelled")
 
 
+def display_mode(args):
+    if "display" in args:
+        return args["display"]
+    if args.get("headless"):
+        return "headless"
+    if sys.platform == "darwin":
+        return "background"
+    return "windowed" if "headless" in args else "headless"
+
+
+@lru_cache(maxsize=1)
+def check_embedded(binary):
+    if sys.platform == "darwin":
+        help_text = subprocess.run(
+            [binary, "--embedded", "--help"], capture_output=True, timeout=5
+        )
+        if not help_text.returncode and b'"embedded"' in help_text.stdout:
+            return
+    raise Failure("DISPLAY", "Background rendering requires Godot 4.8 with the macOS embedded driver")
+
+
+def drain_debugger(peer):
+    # Keep the host connection open without buffering debugger traffic.
+    # Diagnostics still go through stdout and the native bridge logger.
+    with peer:
+        try:
+            while peer.recv(65536):
+                pass
+        except OSError:
+            pass
+
+
 class Process:
-    def __init__(self, engine, args, source, trace):
+    def __init__(self, engine, args, source, trace, cancel, timeout, embedded=None):
         self.journal = engine.log
         self.source, self.trace = source, trace
         self.lines = deque(maxlen=50)
         self.errors = deque(maxlen=10)
-        self.started = time.monotonic()
+        self.deadline = time.monotonic() + timeout
+        self.cancel = cancel
+        if embedded:
+            self._start_embedded(engine, args, embedded)
+        else:
+            self._spawn(engine, args)
+
+    def _spawn(self, engine, args):
+        check_cancel(self.cancel)
         self.process = subprocess.Popen(
             [engine.binary, "--path", str(engine.project.root), *args],
             cwd=engine.project.root,
@@ -56,6 +99,49 @@ class Process:
         )
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
+
+    def _start_embedded(self, engine, args, launch):
+        check_embedded(engine.binary)
+        host = str(os.getpid())
+        packet = bytes(launch["packet"])
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            listener.settimeout(0.1)
+            # macOS requires a nonzero host ID even without a parent NSWindow.
+            flags = [
+                "--embedded",
+                "--remote-debug", f"tcp://127.0.0.1:{listener.getsockname()[1]}",
+                "--wid", host,
+                "--editor-pid", host,
+                "--skip-breakpoints",
+                "--ignore-error-breaks",
+                "--audio-driver", "Dummy",
+                "--single-window",
+                "--resolution", launch["resolution"],
+                "--max-fps", str(launch["fps"] or 60),
+            ]
+            self._spawn(engine, flags + args)
+            peer = None
+            try:
+                while self.process.poll() is None and time.monotonic() < self.deadline:
+                    check_cancel(self.cancel)
+                    try:
+                        peer, _ = listener.accept()
+                        break
+                    except socket.timeout:
+                        continue
+                if peer is None:
+                    raise Failure(
+                        "DISPLAY", "Godot did not connect to the embedded host", output=list(self.lines)
+                    )
+                peer.sendall(packet)
+                threading.Thread(target=drain_debugger, args=(peer,), daemon=True).start()
+            except Exception:
+                if peer is not None:
+                    peer.close()
+                self.terminate()
+                raise
 
     def _read(self):
         with self.process.stdout as out:
@@ -113,13 +199,13 @@ class Process:
                 self.process.wait()
         self.reader.join(2)
 
-    def finish(self, timeout, cancel):
+    def finish(self):
         while self.process.poll() is None:
-            if time.monotonic() - self.started > timeout or cancel.is_set():
+            if time.monotonic() > self.deadline or self.cancel.is_set():
                 self.terminate()
-                check_cancel(cancel)
+                check_cancel(self.cancel)
                 raise Failure("TIMEOUT", "Godot timed out", output=list(self.lines))
-            cancel.wait(0.02)
+            self.cancel.wait(0.02)
         self.reader.join(5)
         if self.reader.is_alive():
             raise Failure("OUTPUT", "Output pipe still open. Check the process journal.")
@@ -176,12 +262,16 @@ class Engine:
 
     def cli(self, op, args, trace, cancel):
         flags = ["--headless"]
+        embedded = None
         output = None
         if op == "project_import":
             flags += ["--import"]
         elif op == "script_check":
             flags += ["--check-only", "--script", args["path"]]
         elif op == "test_run":
+            if args.get("display") == "background":
+                embedded = self.offline("launch_info", {"target": "game"}, trace, cancel)
+                flags = []
             if "path" in args:
                 flags += ["--script", args["path"]]
             elif "scene" in args:
@@ -206,7 +296,8 @@ class Engine:
                 raise Failure("OUTPUT", "Expected an export artifact extension")
             output.parent.mkdir(parents=True, exist_ok=True)
             flags += ["--export-" + args["mode"], args["preset"], str(output)]
-        result = Process(self, flags, op, trace).finish(args.get("timeout", 120), cancel)
+        proc = Process(self, flags, op, trace, cancel, args.get("timeout", 120), embedded)
+        result = proc.finish()
         if output:
             if not output.exists() or (output.is_file() and not output.stat().st_size):
                 raise Failure("OUTPUT", "Godot did not create an artifact", **result)
@@ -241,9 +332,9 @@ class Engine:
         try:
             atomic(job, json.dumps(spec, ensure_ascii=False, allow_nan=False).encode())
             flags = ["--headless", "--script", str(BRIDGE / "offline.gd"), "--", str(job)]
-            proc = Process(self, flags, op, trace)
+            proc = Process(self, flags, op, trace, cancel, a.get("timeout", 30))
             try:
-                proc.finish(a.get("timeout", 30), cancel)
+                proc.finish()
             except Failure as err:
                 if op == "native_batch" and err.data["code"] == "GODOT" and reply.is_file():
                     self._profile(a, json_file(reply), trace)
@@ -309,10 +400,14 @@ class Engine:
     def start(self, target, a, trace, cancel):
         if self.info(target):
             raise Failure("BUSY", f"{target} already running")
-        flags = ["--headless"] if a.get("headless", target == "game") else []
+        if target == "editor" and PLUGIN not in snapshot(self.project.config)[0].decode():
+            raise Failure("PLUGIN", "Use editor_install first")
+        mode = display_mode(a)
+        flags = ["--headless"] if mode == "headless" else []
+        launch = None
+        if mode == "background" or (target == "game" and not a.get("scene")):
+            launch = self.offline("launch_info", {"target": target}, trace, cancel)
         if target == "editor":
-            if PLUGIN not in snapshot(self.project.config)[0].decode():
-                raise Failure("PLUGIN", "Use editor_install first")
             flags += ["--editor"]
             for port in ("lsp", "dap"):
                 if port + "_port" in a:
@@ -320,9 +415,7 @@ class Engine:
         else:
             scene = a.get("scene")
             if not scene:
-                key = "application/run/main_scene"
-                settings = self.offline("project_settings", {"keys": [key]}, trace, cancel)
-                scene = settings["settings"].get(key)
+                scene = launch["scene"]
                 if not scene:
                     raise Failure("SCENE", "Set the main scene or supply scene")
                 if not scene.startswith("uid://"):
@@ -333,12 +426,15 @@ class Engine:
             if a.get("navigation"):
                 flags.append("--debug-navigation")
             flags += ["--", *a.get("args", [])]
-        child = Process(self, flags, target, trace)
+        embedded = launch if mode == "background" else None
+        child = Process(self, flags, target, trace, cancel, a.get("timeout", 30), embedded)
         self.children[target] = child
-        deadline = time.monotonic() + a.get("timeout", 30)
-        while time.monotonic() < deadline and child.process.poll() is None and not cancel.is_set():
+        while time.monotonic() < child.deadline and child.process.poll() is None and not cancel.is_set():
             info = self.info(target)
             if info and info["pid"] == child.process.pid:
+                if mode == "background" and info["display"] != "embedded":
+                    child.terminate()
+                    raise Failure("DISPLAY", "Godot did not start with the embedded display")
                 if target == "editor":
                     ports = {k: a[k] for k in ("dap_port", "lsp_port") if k in a}
                     atomic(
@@ -346,7 +442,13 @@ class Engine:
                         json.dumps(dict(ports, session=info["session"])).encode(),
                     )
                     info.update(ports)
-                return dict(info, status=self.live(target, "status", {}, trace, cancel))
+                try:
+                    status = self.live(target, "status", {}, trace, cancel)
+                except Failure:
+                    if target == "game":
+                        child.terminate()
+                    raise
+                return dict(info, status=status)
             cancel.wait(0.05)
         child.terminate()
         check_cancel(cancel)
@@ -361,6 +463,10 @@ class Engine:
                 "UPGRADE",
                 "Stop the old bridge. For editor, run editor_install with the current project revision, then restart.",
             )
+        if op == "editor" and a["action"] in ("play", "play_current") and not info.get("background_play"):
+            raise Failure(
+                "UPGRADE", "Close the editor and update the addon with editor_install for background Play"
+            )
         if op == "editor" and a["action"] == "restart":
             child = self.children.get(target)
             if child and child.process.pid == info["pid"]:
@@ -368,8 +474,13 @@ class Engine:
                 # adapter ports. Live stop refuses dirty scenes and play mode.
                 self.live(target, "stop", {}, uuid4().hex, cancel)
                 options = {k: info[k] for k in ("dap_port", "lsp_port") if k in info}
-                options.update(headless=info["display"] == "headless", timeout=a.get("timeout", 30))
+                options["display"] = {"embedded": "background", "headless": "headless"}.get(
+                    info["display"], "windowed"
+                )
+                options["timeout"] = a.get("timeout", 30)
                 return self.start(target, options, trace, cancel)
+            if info["display"] == "embedded":
+                raise Failure("OWNER", "Restart the background editor from the client that started it")
         prefix = self.project.state / target
         request, busy, reply = [prefix.with_suffix(ext) for ext in (".request", ".busy", ".reply")]
         if busy.exists() and json_file(busy).get("session") == info["session"]:

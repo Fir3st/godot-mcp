@@ -31,7 +31,9 @@ tests and game methods with your OS permissions. One shared editor and game per 
 Use project_lease for multi-step changes and release when done. Do not retry UNKNOWN
 writes blindly. Inspect live_status and logs(trace=...) first. Use scene_edit on disk,
 live_set with editor save for unsaved changes. Refresh editor after disk writes.
-Game control needs game_start. Editor play mode is separate. Read godot://guide."""
+Use game_start once and reuse the session for input, reload and capture. On macOS the default
+renders in the background. Only request display=windowed when the user asks for a visible window.
+Editor play mode and DAP launch run headless. Read godot://guide."""
 RESOURCES = {
     "godot://guide": ("Agent guide", "text/markdown"),
     "godot://project": ("Current project", "application/json"),
@@ -39,7 +41,7 @@ RESOURCES = {
 }
 PROMPTS = {
     "diagnose": "Inspect project_info, logs summary and error traces. Reproduce in a scene or script test. Identify root cause, make a revision-checked repair and rerun that test.",
-    "playtest": "Use game_start, live_tree, game_input and game_profile to reproduce the goal. Compare expected state with actual properties and capture a windowed frame. Report errors with trace IDs and stop your own game.",
+    "playtest": "Check project_info. Use game_start if needed, live_tree, game_input and game_profile to reproduce the goal. Reuse the session for capture on macOS. Compare actual and expected state. Report errors with trace IDs and stop your own game.",
     "edit_scene": "Inspect scene_tree, api and current revision. Apply related changes in one scene_edit. Reopen the scene to check ownership, connections and typed values, then run a smoke test.",
 }
 
@@ -432,7 +434,7 @@ class Server:
             result = dict(
                 protocolVersion=self.version,
                 capabilities=capabilities,
-                serverInfo=dict(name="godot-mcp", version="2.0.0"),
+                serverInfo=dict(name="godot-mcp", version="2.1.0"),
                 instructions=GUIDE,
             )
         elif method == "ping":

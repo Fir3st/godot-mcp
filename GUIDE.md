@@ -140,14 +140,16 @@ For live operations, use `target="editor"` or `"game"` and omit `path` and `expe
 
 - Use `project_init` to create a project in an existing empty directory. To read project settings, pass `keys` to `project_settings`. To write settings, supply `changes` and the current revision of `project.godot` as `expected`. An example `changes` value is `{"application/run/main_scene":"res://lab.tscn","autoload/State":"*res://state.gd","input/jump":{"deadzone":0.5,"events":[{"$new":"InputEventKey","props":{"physical_keycode":32}}]}}`. Set a value to `null` to remove the setting. Restart the game and editor after changing autoloads.
 - Use `project_import` to run the engine’s importer. The `asset_info` tool returns the asset’s UID and direct dependencies. Use `script_check` to check GDScript.
-- The `test_run` tool runs the main scene, a specific `scene`, or a test script at `path` that extends `SceneTree`. End the test script with `quit(exit_code)`. Engine errors fail the test even if the exit code is zero.
+- The `test_run` tool runs the main scene, a specific `scene`, or a test script at `path` that extends `SceneTree`. End the test script with `quit(exit_code)`. Engine errors fail the test even if the exit code is zero. Each call starts a fresh headless process by default. On macOS, use `display="background"` if the test needs a working renderer. Both modes keep the desktop free of game windows.
 - For `project_export`, provide an existing unsigned export preset and a new output path. Use `mode="pack"` to create a PCK or ZIP file. For `debug` and `release`, install the export templates for the target platform. Use a separate, empty output directory.
 
 ### Editor controls
 
-With the editor closed, call `editor_install` using the revision from `project_info` as `expected`. Then call `editor_start`. Set `headless=true` to automate the editor without opening a window. For LSP and DAP, specify two available local ports, for example `{"headless":true,"lsp_port":6205,"dap_port":6206}`. If the editor is already open with the plugin enabled, go straight to `live_status`.
+With the editor closed, call `editor_install` using the revision from `project_info` as `expected`. Then call `editor_start`. The default on macOS supports editor viewport captures without opening a window. For LSP and DAP without rendering, specify two available local ports, for example `{"display":"headless","lsp_port":6205,"dap_port":6206}`. If the editor is already open with the plugin enabled, go straight to `live_status`.
 
 The `editor` tool supports `open`, `reload`, `script`, `select`, `screen`, `save`, `save_all`, `scan`, `reimport`, `undo`, `redo`, `play`, `play_current`, `stop_play`, and `restart`. Before making changes on disk, check for unsaved edits. Reload the scene afterward. In headless mode, use `save` to save the current scene without generating a preview.
+
+MCP Play and Play Current use the [editor plugin launch hook](https://docs.godotengine.org/en/latest/classes/class_editorplugin.html#class-editorplugin-private-method-run-scene) to run the child headless. Update the installed plugin with `editor_install` after upgrading to 2.1. Manual Play in a visible editor keeps its normal behavior. Restart a background editor from the MCP client that launched it to preserve the host connection settings and adapter ports.
 
 The `live_edit` tool takes a `target` and one `operation` from the [scene operations table](#scenes-and-resources). Use `live_set` to set `props` on a `node`. Verify editor changes with `live_tree` and save them with `editor`.
 
@@ -159,7 +161,7 @@ Use `prepareRename` to check the position. Call `rename` with `new_name` to get 
 
 ### Debugging
 
-Use the `debug` tool throughout a single MCP session. DAP controls the game launched from the editor.
+Use the `debug` tool throughout a single MCP session. DAP launches and restarts the game headless from the editor. Attaching leaves the existing process in its current display mode.
 
 1. Call `connect`. To find possible breakpoints, call `breakpointLocations` with `path` and `line`.
 2. Call `breakpoints` with the script path and one-based `lines`, then use `launch` or `attach`.
@@ -171,7 +173,13 @@ Use the `debug` tool throughout a single MCP session. DAP controls the game laun
 
 ### Control the game
 
-Use `game_start` to launch a standalone game with a control node. The node stays out of exported builds. The game runs headless by default. Set `headless=false` for visual output.
+Check `project_info` first. Use `game_start` once if no shared game is running. It creates a standalone game with a control node that stays out of exported builds. On macOS, the default `display="background"` uses Godot 4.8’s embedded driver, a silent audio device and the project’s window override or viewport size. The editor uses a virtual 1440 × 900 display. Both report `display="embedded"` in `live_status`. The legacy `headless=false` selects this mode on macOS.
+
+The background game uses the project’s frame limit or targets 60 FPS if the project leaves it uncapped. The bridge paces the windowless editor at 30 FPS to reduce idle CPU use. Consider these limits when interpreting performance samples.
+
+Use `display="headless"` or legacy `headless=true` for logic only. Headless is the default outside macOS. Omit `headless` when you supply `display`. Use `display="windowed"` only when the user explicitly wants an interactive window. If background rendering is unavailable, report the error before changing modes.
+
+For a sequence of screenshots, call `capture` with `{"target":"game"}`, send input or change the scene, wait for the desired state, and call `capture` again. Use `game_control` with `action="reload"` to reset the current scene in the same process. Autoloads persist across scene reloads. Use a fresh process for tests that require clean startup state.
 
 - The `game_control` tool supports `pause`, `resume`, `step`, `wait`, `speed`, `reload`, and `change`. The `frames` count refers to process frames.
 - To press and release an action, call `game_input` with `{"events":[{"action":"ui_accept","pressed":true,"frames":2},{"action":"ui_accept","pressed":false}]}`. For other input, an entry can supply an `event` with `$new` and a type such as `InputEventMouseButton`, `InputEventKey`, or `InputEventScreenTouch`.

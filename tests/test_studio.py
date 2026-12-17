@@ -214,8 +214,15 @@ class Studio(unittest.TestCase):
         api = self.call("api", section="methods", filter="get_mesh", **{"class": "MeshInstance3D"})
         self.assertIn("get_mesh", [item["name"] for item in api["items"]])
 
+    def test_display_selection(self):
+        invalid = self.call("game_start", headless=True, display="background", expect_error=True)
+        self.assertEqual(invalid["error"]["code"], "ARGS")
+        game = self.call("game_start", display="headless")
+        self.assertEqual(game["display"], "headless")
+        self.call("live_stop", target="game")
+
     def test_two_agents_share_game_and_traces(self):
-        self.call("game_start")
+        self.call("game_start", headless=True)
         other = Client(self.root, "qa")
         self.addCleanup(other.close)
         other.call("game_control", action="pause")

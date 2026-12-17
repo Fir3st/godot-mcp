@@ -46,6 +46,13 @@ PATH = dict(STR, description="Relative to project or res://")
 REV = dict(STR, description="SHA-256 revision from read/inspect, or 'new' to create only")
 TIME = integer(1, 600)
 TARGET = choice("editor", "game")
+DISPLAY = {
+    "display": dict(
+        choice("background", "headless", "windowed"),
+        description="Default background on macOS (renders without windows), headless elsewhere. Use windowed only for explicit interactive requests.",
+    ),
+    "headless": dict(BOOL, description="Legacy option. On macOS false selects background. Omit when using display."),
+}
 PAGE = {"offset": integer(0, 10000000), "limit": integer(1, 500)}
 TREE = dict(
     PAGE,
@@ -175,8 +182,11 @@ tool(
 )
 tool(
     "test_run",
-    "Headless project/scene smoke test (default 120 frames) or SceneTree test script with its own exit code. Fails on engine errors.",
-    {"path": PATH, "scene": PATH, "frames": integer(1, 1000000), "timeout": TIME, "args": arr(STR)},
+    "Project/scene smoke test (default 120 frames) or SceneTree test script. Headless by default. Choose background for real rendering without windows on macOS. Fails on engine errors.",
+    {
+        "path": PATH, "scene": PATH, "frames": integer(1, 1000000), "timeout": TIME, "args": arr(STR),
+        "display": choice("headless", "background"),
+    },
 )
 CONTEXT = choice("offline", "editor", "game")
 GLOBAL_SECTIONS = (
@@ -259,9 +269,9 @@ tool(
 )
 tool(
     "editor_start",
-    "Launch installed editor bridge. Windowed by default. Optional local LSP and DAP ports.",
+    "Launch installed editor bridge without opening a window by default. Optional local LSP and DAP ports.",
     {
-        "headless": BOOL,
+        **DISPLAY,
         "timeout": TIME,
         "lsp_port": integer(1024, 65535),
         "dap_port": integer(1024, 65535),
@@ -269,7 +279,7 @@ tool(
 )
 tool(
     "editor",
-    "Operate EditorInterface. open/reload/script use path, select uses node, reimport uses paths. play launches native editor play mode. For inspectable gameplay use game_start.",
+    "Operate EditorInterface. open/reload/script use path, select uses node, reimport uses paths. play and play_current run headless. For screenshots and game control use game_start.",
     {
         "action": choice(
             "open",
@@ -299,10 +309,10 @@ tool(
 )
 tool(
     "game_start",
-    "Start main or custom scene with an in-memory runtime bridge. headless defaults true. Use false for screenshots.",
+    "Start main or custom scene with an in-memory bridge. On macOS renders in the background by default. Reuse the running game for repeated captures.",
     {
         "scene": PATH,
-        "headless": BOOL,
+        **DISPLAY,
         "args": arr(STR),
         "collisions": BOOL,
         "navigation": BOOL,
@@ -344,7 +354,7 @@ tool(
 )
 tool(
     "capture",
-    "Return MCP PNG and dimensions from windowed game or editor viewport.",
+    "Return MCP PNG and dimensions from a running background or windowed game or editor viewport. Reuse the same session.",
     {
         "target": TARGET,
         "view": choice("window", "2d", "3d"),
@@ -440,7 +450,7 @@ tool(
 )
 tool(
     "debug",
-    "Editor DAP session. Use explicit dap_port. Connect, set breakpoints by path and 1-based lines, launch or attach, read events/stackTrace/scopes/variables and step. Disconnect when done. Separate from game_start.",
+    "Editor DAP session. Use explicit dap_port. Connect, set breakpoints by path and 1-based lines, launch headless or attach, read events/stackTrace/scopes/variables and step. Disconnect when done. Separate from game_start.",
     {
         "action": choice(
             "connect",
@@ -653,6 +663,8 @@ def normalize(project, name, a):
         raise Failure("PATH", "Expected .gd")
     if name == "test_run" and "path" in a and "scene" in a:
         raise Failure("ARGS", "Choose script or scene")
+    if "headless" in a and "display" in a:
+        raise Failure("ARGS", "Choose display or legacy headless, never both")
     if name in ("scene_edit", "live_edit"):
         for op in a["ops"] if name == "scene_edit" else [a["operation"]]:
             require(op, OPS[op["op"]])

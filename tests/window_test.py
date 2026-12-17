@@ -1,4 +1,4 @@
-"""Windowed integration test. Explicit invocation on a desktop with a GPU."""
+"""Legacy headless=False clients. Embedded on macOS, windowed elsewhere."""
 
 import base64
 import struct
@@ -27,7 +27,7 @@ class Capture(unittest.TestCase):
         self.assertEqual(struct.unpack(">I", self.capture("editor", "2d")[16:20])[0], 320)
         self.call("live_stop", target="editor")
 
-    def test_windowed_frame(self):
+    def test_rendered_frame(self):
         self.call("game_start", headless=False)
         self.call("game_control", action="wait", frames=5)
         png = self.capture("game", "window")

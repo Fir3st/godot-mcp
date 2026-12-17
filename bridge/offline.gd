@@ -20,6 +20,7 @@ func _run():
 		"scene_edit", "scene_tree": result = _scene(a, job.get("output",""))
 		"resource": result = _resource(a, job.get("output",""))
 		"project_settings": result = _settings(a, job.get("output",""))
+		"launch_info": result = _launch_info(a.target)
 		"api": result = Reflection.describe(a,v)
 		"api_audit": result = Reflection.audit(a.manifest)
 		"asset_info": result = _asset(a)
@@ -54,6 +55,30 @@ func _run():
 	file.store_string(JSON.stringify(result, "", false, true))
 	file.close()
 	quit()
+
+func _launch_info(target):
+	var size := Vector2i(1440,900)
+	if target != "editor":
+		var setting := "display/window/size/"
+		size = Vector2i(ProjectSettings.get_setting_with_override(setting+"window_width_override"),
+			ProjectSettings.get_setting_with_override(setting+"window_height_override"))
+		if size.x <= 0 or size.y <= 0:
+			size = Vector2i(ProjectSettings.get_setting_with_override(setting+"viewport_width"),
+				ProjectSettings.get_setting_with_override(setting+"viewport_height"))
+	# Godot's macOS embedded display consumes a framed debugger Variant.
+	# OpenGL needs the host resize even when --resolution was supplied.
+	# The macOS host sends physical pixels on a virtual 2x display.
+	var source_size := size
+	if target != "editor" and not ProjectSettings.get_setting_with_override("display/window/dpi/allow_hidpi"):
+		source_size *= 2
+	var body := var_to_bytes(["embed:window_size",1,[source_size]])
+	var packet := PackedByteArray()
+	packet.resize(4)
+	packet.encode_u32(0,body.size())
+	packet.append_array(body)
+	return {"scene":ProjectSettings.get_setting_with_override("application/run/main_scene"),
+		"resolution":"%dx%d" % [size.x,size.y],"packet":Array(packet),
+		"fps":ProjectSettings.get_setting_with_override("application/run/max_fps")}
 
 func _scene(a, output, native = false):
 	var scene: Node

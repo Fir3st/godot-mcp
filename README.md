@@ -53,7 +53,21 @@ The server looks for `godot4`, `godot`, and the app at `/Applications/Godot.app`
 
 Try this prompt in a client connected to the demo project.
 
-> Use the native tools. Check `project_info`, run `game_start` with `headless=false`, inspect `live_tree`, and take a screenshot with `capture`. Use `game_input` to press and release `ui_accept`. Read the `text` property of the `Title` node and take another screenshot. Verify that the label reads `Count 1`. Run `game_profile` and use the input request’s `trace` to find it in `logs`. Then stop the game.
+> Use the native tools. Check `project_info`, call `game_start` once, inspect `live_tree`, and take a screenshot with `capture`. Use `game_input` to press and release `ui_accept`. Read the `text` property of the `Title` node and take another screenshot in the same session. Verify that the label reads `Count 1`. Run `game_profile` and use the input request’s `trace` to find it in `logs`. Then stop the game.
+
+## Work in the background
+
+On macOS with Godot 4.8, `game_start` and `editor_start` render in the background by default. You can keep typing in another app while agents take screenshots. MCP uses Godot’s [embedded display](https://github.com/godotengine/godot/blob/4.8-stable/platform/macos/godot_main_macos.mm#L96-L124) with silent audio. It reads each PNG from the Godot viewport. No desktop capture permission is needed.
+
+| Launch option | Behavior |
+|---|---|
+| `display="background"` | Render without a visible window. Requires the macOS embedded driver and a working GPU session. The reported display is `embedded`. |
+| `display="headless"` | Skip rendering and audio. Best for logic tests. Screenshots require a renderer. This is the default outside macOS. |
+| `display="windowed"` | Open an interactive window that can take focus. Use only when requested. |
+
+On macOS, existing calls with `headless=false` also use background rendering. Use either `display` or the legacy `headless` argument. A failed background launch returns an error and never retries with a visible window.
+
+`test_run` defaults to headless. Set `display="background"` for tests that need real rendering. Editor Play and debugger launches use a separate headless process. For visual checks, reuse one `game_start` session across `game_input`, `game_control`, and `capture` calls.
 
 ## Connect the editor
 
@@ -61,9 +75,9 @@ You can work with files, edit scenes on disk, import assets, and run a standalon
 
 The installer refuses to overwrite locally modified plugin files. Godot may reorder settings and remove comments when saving the project file. Put the project under version control before installation if possible. To disable the plugin and keep its files, call `editor_install` with `enabled=false`.
 
-**Upgrading from version 1.** Stop the old game and restart the MCP server. If the project already has the plugin, close the editor, call `editor_install` with the current revision as `expected`, and reopen the editor. Version 2 uses bridge protocol 2. You can keep the existing server path in your client.
+**Upgrading to 2.1.** Stop the old game and restart the MCP server in each client. For background editor Play and reliable captures of an idle editor, close the editor, call `editor_install` with the current project revision as `expected`, and reopen it with `editor_start`. Standalone games and tests need no plugin. The server path and bridge protocol 2 stay the same.
 
-Use `editor_start` to launch the editor with a window or in headless mode. For language services and debugging, choose two distinct, available local ports, such as `lsp_port=6205` and `dap_port=6206`. The LSP and DAP clients connect only over loopback to the ports of the editor session that MCP launched. To use an editor that is already open, make sure the bridge is installed and active.
+For language services and debugging, pass two distinct, available local ports to `editor_start`, such as `lsp_port=6205` and `dap_port=6206`. The LSP and DAP clients connect only over loopback to the ports of the editor session that MCP launched. To use an editor that is already open, make sure the bridge is installed and active.
 
 ## Tools
 
@@ -79,7 +93,7 @@ Use `editor_start` to launch the editor with a window or in headless mode. For l
 
 The [server](src/server.py) uses the [tool catalog](src/catalog.py) to validate inputs and route requests. The [process manager](src/engine.py) launches the Godot executable directly without a shell. The [offline bridge](bridge/offline.gd) loads and saves data through `ResourceLoader`, `PackedScene`, `ResourceSaver`, and `ProjectSettings`. [Scene tree operations](bridge/graph.gd) share the same implementation across modes.
 
-The [live bridge](bridge/live.gd) runs on Godot’s main thread. The server and bridge exchange local requests by atomically replacing files in `.godot/gdmcp`. The bridge checks for requests at most once every 25 ms and at most once per frame. The MCP server opens no public network listener.
+The [live bridge](bridge/live.gd) runs on Godot’s main thread. The server and bridge exchange local requests by atomically replacing files in `.godot/gdmcp`. The bridge checks for requests at most once every 25 ms and at most once per frame. Each embedded launch uses an ephemeral loopback listener for Godot’s host connection. The server sends the initial window size, closes the listener and drains the connection until exit. The MCP server opens no public network listener.
 
 ## Native API coverage
 
@@ -129,7 +143,7 @@ python3 tests/window_test.py
 
 The first command covers two concurrent clients, native batches, UID preservation, scene restoration after Undo, LSP, breakpoints, the call stack, variables, PCK export, and journal rotation. The [native API tests](tests/test_native.py) compare an independent engine dump with the inventory, retrieve all 42 editor services, invoke all 156 constructors and 751 operator overloads, and read 210 built-in constants. They also check client isolation, handle invalidation, events, and execution of a project callback.
 
-The second command requires a graphical session. It briefly opens the editor and the demo game.
+The first command also exercises background rendering on macOS, including 20 captures in one game session, input, window sizing, editor restart, Play and debugger launches. The second command checks the legacy `headless=false` option in a graphical session. It runs in the background on macOS and opens windows on other platforms.
 
 Verification used Godot 4.8 and Python 3.10 on macOS. Export testing covered a PCK data package. It did not cover standalone debug or release builds, other platforms, every combination of native methods, or installation in actual user profiles for each client.
 

@@ -15,9 +15,12 @@ var _session: String
 var _logger
 var _busy := false
 var _next_check := 0
+var _pace_frames := false
+var _next_frame_us := 0
 var _v
 var _stopping := false
 var _restarting := false
+var launching_play := false
 
 func start(tree, editor):
 	_tree = tree
@@ -32,10 +35,13 @@ func _ready():
 		set_process(false)
 		return
 	_handles = Handles.new(_session)
+	var display := DisplayServer.get_name()
+	_pace_frames = display == "embedded" or (_editor != null and display == "headless")
 	_logger = Events.new()
 	OS.add_logger(_logger)
 	var info = {"pid":OS.get_process_id(),"session":_session,
-		"display":DisplayServer.get_name(),"version":Engine.get_version_info().string,"protocol":2}
+		"display":display,"version":Engine.get_version_info().string,"protocol":2,
+		"background_play":_editor != null}
 	_write(_prefix + ".info", info)
 
 func _exit_tree():
@@ -57,7 +63,20 @@ func _write(path, data):
 	stream.close()
 	DirAccess.rename_absolute(tmp,path)
 
+func _pace_background():
+	# Godot 4.8 can spin through thousands of idle frames without a macOS window.
+	# Use absolute deadlines so timer jitter doesn't accumulate during play.
+	var fps := 30 if _editor else Engine.max_fps
+	if fps <= 0:
+		return
+	var now := Time.get_ticks_usec()
+	if _next_frame_us > now:
+		OS.delay_usec(_next_frame_us - now)
+	_next_frame_us = maxi(_next_frame_us,now) + int(1000000.0 / fps)
+
 func _process(_delta):
+	if _pace_frames:
+		_pace_background()
 	if _busy or Time.get_ticks_msec() < _next_check:
 		return
 	_next_check = Time.get_ticks_msec() + 25
@@ -104,7 +123,8 @@ func _dispatch(op, a):
 		"api_audit": return Reflection.audit(a.manifest)
 		"native_handles": return _handles.manage(_v.client_id,a,_v)
 		"status":
-			var result = {"session":_session, "frame":Engine.get_process_frames(), "paused":_tree.paused,
+			var result = {"session":_session, "display":DisplayServer.get_name(),
+				"frame":Engine.get_process_frames(), "paused":_tree.paused,
 				"scene":scene.scene_file_path if scene else null, "time_scale":Engine.time_scale}
 			if _editor:
 				result.open = _editor.get_open_scenes()
@@ -115,7 +135,10 @@ func _dispatch(op, a):
 			return result
 		"tree": return _v.describe(scene,a)
 		"native_batch":
+			# EditorInterface.play_* is also available through native calls.
+			launching_play = true
 			var result = _v.batch(scene,a.ops)
+			launching_play = false
 			if _editor and is_instance_valid(scene) and _v.edited and scene == _editor.get_edited_scene_root():
 				_editor.mark_scene_as_unsaved()
 			return result
@@ -253,12 +276,15 @@ func _editor_action(a, scene):
 		"screen": _editor.set_main_screen_editor(a.screen)
 		"scan": _editor.get_resource_filesystem().scan()
 		"reimport": _editor.get_resource_filesystem().reimport_files(PackedStringArray(a.paths))
-		"play":
-			if a.has("path"):
+		"play", "play_current":
+			launching_play = true
+			if a.action == "play_current":
+				_editor.play_current_scene()
+			elif a.has("path"):
 				_editor.play_custom_scene(a.path)
 			else:
 				_editor.play_main_scene()
-		"play_current": _editor.play_current_scene()
+			launching_play = false
 		"stop_play": _editor.stop_playing_scene()
 		"undo", "redo":
 			if not scene:
@@ -274,13 +300,17 @@ func _editor_action(a, scene):
 
 func _capture(a):
 	if DisplayServer.get_name() == "headless":
-		return _v.fail("Capture needs a windowed process")
+		return _v.fail("Headless has no renderer. Use display=background on macOS or explicit display=windowed")
 	var viewport = _tree.root
 	if _editor:
 		match a.get("view","window"):
 			"2d": viewport = _editor.get_editor_viewport_2d()
 			"3d": viewport = _editor.get_editor_viewport_3d(int(a.get("index",0)))
-	await RenderingServer.frame_post_draw
+	if _editor or OS.low_processor_usage_mode:
+		# An idle editor can skip drawing indefinitely.
+		RenderingServer.force_draw(false)
+	else:
+		await RenderingServer.frame_post_draw
 	var image = viewport.get_texture().get_image()
 	if image == null or image.is_empty():
 		return _v.fail("No rendered frame available")

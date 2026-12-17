@@ -125,6 +125,7 @@ class Debugger:
             "project": str(project.root),
             "noDebug": False,
             "scene": "main",
+            "playArgs": ["--headless"],
             "godot/custom_data": True,
         }
         self.socket = connect(info, "dap")
